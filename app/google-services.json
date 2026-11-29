@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "55306066754",
+    "project_id": "chadrack-world",
+    "storage_bucket": "chadrack-world.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:55306066754:android:4e661a0843b6298b18c6db",
+        "android_client_info": {
+          "package_name": "com.chadrack.world"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDxst2Pnp1NiQ1mbhcYj7IVIQRy2qRNU5E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
