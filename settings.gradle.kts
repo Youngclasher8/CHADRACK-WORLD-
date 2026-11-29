@@ -14,5 +14,5 @@ mavenCentral()
 }
 rootProject.name = "ChadrackWorld"
 include(":app")
-Chadrack World : Lot 1 - Structure et compilation de l'APK
+
 
