@@ -12,6 +12,9 @@ import android.util.Log
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class ChadrackVpnService : VpnService() {
 
@@ -21,7 +24,26 @@ class ChadrackVpnService : VpnService() {
         const val EXTRA_CONFIG = "config_json"
         const val EXTRA_NAME = "server_name"
         const val TAG = "ChadrackVpn"
+
+        @Volatile
         var isRunning = false
+
+        @Volatile
+        var startTime = 0L
+
+        private val logLines = ArrayList<String>()
+        private val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+        @Synchronized
+        fun log(message: String) {
+            logLines.add("[" + clock.format(Date()) + "] " + message)
+            if (logLines.size > 300) logLines.removeAt(0)
+        }
+
+        @Synchronized
+        fun logText(): String {
+            return if (logLines.isEmpty()) "Le journal est vide." else logLines.joinToString("\n")
+        }
     }
 
     private var tun: ParcelFileDescriptor? = null
@@ -37,6 +59,7 @@ class ChadrackVpnService : VpnService() {
                 val json = intent.getStringExtra(EXTRA_CONFIG) ?: return START_NOT_STICKY
                 val name = intent.getStringExtra(EXTRA_NAME) ?: "VPN"
                 startForeground(1, buildNotification(name))
+                log("Demarrage vers " + name)
                 startVpn(json)
             }
         }
@@ -56,29 +79,43 @@ class ChadrackVpnService : VpnService() {
             try {
                 builder.addDisallowedApplication(packageName)
             } catch (e: Exception) {
-                Log.w(TAG, "Impossible d'exclure l'application")
+                log("Impossible d'exclure l'application")
             }
 
             tun = builder.establish()
             val fd = tun?.fd ?: run {
+                log("Le tunnel n'a pas pu etre cree")
                 stopVpn()
                 return
             }
+            log("Tunnel cree")
 
             Libv2ray.initCoreEnv(filesDir.absolutePath, "")
             controller = Libv2ray.newCoreController(object : CoreCallbackHandler {
-                override fun startup(): Long = 0
-                override fun shutdown(): Long = 0
+                override fun startup(): Long {
+                    log("Moteur demarre")
+                    return 0
+                }
+
+                override fun shutdown(): Long {
+                    log("Moteur arrete")
+                    return 0
+                }
+
                 override fun onEmitStatus(code: Long, message: String?): Long {
-                    Log.i(TAG, "Xray: " + message)
+                    log("Moteur : " + message)
                     return 0
                 }
             })
+            log("Connexion au serveur...")
             controller?.startLoop(json, fd)
             isRunning = true
+            startTime = System.currentTimeMillis()
+            log("Connexion etablie")
             sendBroadcast(Intent("com.chadrack.world.STATE").setPackage(packageName))
         } catch (e: Exception) {
             Log.e(TAG, "Erreur de demarrage", e)
+            log("Erreur : " + e.message)
             stopVpn()
         }
     }
@@ -87,7 +124,7 @@ class ChadrackVpnService : VpnService() {
         try {
             controller?.stopLoop()
         } catch (e: Exception) {
-            Log.w(TAG, "Arret du moteur", e)
+            log("Arret du moteur : " + e.message)
         }
         controller = null
         try {
@@ -95,7 +132,9 @@ class ChadrackVpnService : VpnService() {
         } catch (e: Exception) {
         }
         tun = null
+        if (isRunning) log("Deconnecte")
         isRunning = false
+        startTime = 0L
         sendBroadcast(Intent("com.chadrack.world.STATE").setPackage(packageName))
         stopForeground(true)
         stopSelf()
