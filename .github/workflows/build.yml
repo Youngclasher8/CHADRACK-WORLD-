@@ -18,6 +18,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Telecharger le moteur Xray (libv2ray.aar)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p app/libs
+          gh release download --repo 2dust/AndroidLibXrayLite --pattern "libv2ray.aar" --dir app/libs --clobber
+          ls -lh app/libs
+
       - name: Installer Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
