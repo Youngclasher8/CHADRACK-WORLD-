@@ -41,6 +41,22 @@
         android:layout_marginTop="8dp"
         android:layout_weight="1" />
 
+    <TextView
+        android:id="@+id/selected"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:text="Aucun serveur choisi"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp" />
+
+    <Button
+        android:id="@+id/btnConnect"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="Connecter" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
