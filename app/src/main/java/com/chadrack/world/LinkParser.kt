@@ -7,12 +7,12 @@ import org.json.JSONObject
 
 object LinkParser {
 
-    fun toXrayJson(link: String): String? {
+    fun toXrayJson(link: String, proxy: String = "", payload: String = ""): String? {
         val trimmed = link.trim()
         return try {
             when {
-                trimmed.startsWith("vless://") -> buildVless(trimmed)
-                trimmed.startsWith("vmess://") -> buildVmess(trimmed)
+                trimmed.startsWith("vless://") -> buildVless(trimmed, proxy, payload)
+                trimmed.startsWith("vmess://") -> buildVmess(trimmed, proxy, payload)
                 else -> null
             }
         } catch (e: Exception) {
@@ -20,7 +20,7 @@ object LinkParser {
         }
     }
 
-    private fun buildVless(link: String): String {
+    private fun buildVless(link: String, proxy: String, payload: String): String {
         val uri = Uri.parse(link)
         val uuid = uri.userInfo ?: ""
         val host = uri.host ?: ""
@@ -47,10 +47,10 @@ object LinkParser {
             q("host"), q("path"), q("alpn"), q("fp"),
             q("pbk"), q("sid"), q("serviceName")
         )
-        return buildConfig("vless", settings, stream)
+        return buildConfig("vless", settings, stream, proxy, payload)
     }
 
-    private fun buildVmess(link: String): String {
+    private fun buildVmess(link: String, proxy: String, payload: String): String {
         val raw = link.removePrefix("vmess://")
         val decoded = String(Base64.decode(raw, Base64.DEFAULT or Base64.URL_SAFE))
         val j = JSONObject(decoded)
@@ -80,7 +80,7 @@ object LinkParser {
             j.optString("fp").ifEmpty { null },
             null, null, null
         )
-        return buildConfig("vmess", settings, stream)
+        return buildConfig("vmess", settings, stream, proxy, payload)
     }
 
     private fun buildStream(
@@ -124,14 +124,69 @@ object LinkParser {
         return stream
     }
 
-    private fun buildConfig(protocol: String, settings: JSONObject, stream: JSONObject): String {
-        val proxyOut = JSONObject()
-            .put("tag", "proxy")
-            .put("protocol", protocol)
-            .put("settings", settings)
-            .put("streamSettings", stream)
+    private fun parsePayloadHeaders(payload: String): JSONObject {
+        val result = JSONObject()
+        if (payload.isBlank()) return result
+        val nl = 10.toChar().toString()
+        val cr = 13.toChar().toString()
+        val bs = 92.toChar().toString()
+        val text = payload
+            .replace(bs + "r" + bs + "n", nl)
+            .replace(bs + "n", nl)
+            .replace("[crlf]", nl)
+            .replace("[lf]", nl)
+            .replace("[cr]", nl)
+            .replace(cr, nl)
+        for (line in text.split(nl)) {
+            val l = line.trim()
+            if (l.isEmpty()) continue
+            val idx = l.indexOf(':')
+            if (idx <= 0) continue
+            val key = l.substring(0, idx).trim()
+            val value = l.substring(idx + 1).trim()
+            if (key.contains(" ")) continue
+            result.put(key, value)
+        }
+        return result
+    }
 
-        val direct = JSONObject().put("tag", "direct").put("protocol", "freedom")
+    private fun buildConfig(
+        protocol: String,
+        settings: JSONObject,
+        stream: JSONObject,
+        proxy: String,
+        payload: String
+    ): String {
+        val proxyHp = PingTester.hostPort(proxy)
+        if (proxyHp != null) {
+            stream.put("sockopt", JSONObject().put("dialerProxy", "http-proxy"))
+        }
+
+        val outbounds = JSONArray()
+        outbounds.put(
+            JSONObject()
+                .put("tag", "proxy")
+                .put("protocol", protocol)
+                .put("settings", settings)
+                .put("streamSettings", stream)
+        )
+
+        if (proxyHp != null) {
+            val server = JSONObject()
+                .put("address", proxyHp.first)
+                .put("port", proxyHp.second)
+            val httpSettings = JSONObject().put("servers", JSONArray().put(server))
+            val headers = parsePayloadHeaders(payload)
+            if (headers.length() > 0) httpSettings.put("headers", headers)
+            outbounds.put(
+                JSONObject()
+                    .put("tag", "http-proxy")
+                    .put("protocol", "http")
+                    .put("settings", httpSettings)
+            )
+        }
+
+        outbounds.put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
 
         val inbound = JSONObject()
             .put("tag", "tun-in")
@@ -151,7 +206,7 @@ object LinkParser {
             .put("log", JSONObject().put("loglevel", "warning"))
             .put("dns", dns)
             .put("inbounds", JSONArray().put(inbound))
-            .put("outbounds", JSONArray().put(proxyOut).put(direct))
+            .put("outbounds", outbounds)
             .toString()
     }
 }
