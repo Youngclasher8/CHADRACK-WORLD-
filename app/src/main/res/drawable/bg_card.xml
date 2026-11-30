@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#1B263B" />
-    <corners android:radius="14dp" />
+android:shape="rectangle">
+<solid android:color="@color/card" />
+<stroke
+android:width="1dp"
+android:color="#4400B8D4" />
+<corners android:radius="14dp" />
+</shape>
+Ajouter : bg_pill.xml
+Nom du fichier : app/src/main/res/drawable/bg_pill.xml
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+android:shape="rectangle">
+<solid android:color="@color/card" />
+<stroke
+android:width="2dp"
+android:color="@color/accent" />
+<corners android:radius="30dp" />
 </shape>
