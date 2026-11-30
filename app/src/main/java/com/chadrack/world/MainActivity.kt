@@ -1,7 +1,13 @@
 package com.chadrack.world
 
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -17,9 +23,18 @@ class MainActivity : AppCompatActivity() {
     private val db = FirebaseFirestore.getInstance()
     private val servers = mutableListOf<Server>()
     private lateinit var adapter: ServerAdapter
+    private lateinit var btnConnect: Button
+    private lateinit var selectedText: TextView
 
+    private var chosen: Server? = null
     private var adminPhone = "243832468552"
     private var devPhone = "243907488295"
+
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshButton()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,19 +43,24 @@ class MainActivity : AppCompatActivity() {
         val list = findViewById<RecyclerView>(R.id.list)
         val status = findViewById<TextView>(R.id.status)
         val announcement = findViewById<TextView>(R.id.announcement)
+        btnConnect = findViewById(R.id.btnConnect)
+        selectedText = findViewById(R.id.selected)
 
         adapter = ServerAdapter(servers) { server ->
-            Toast.makeText(
-                this,
-                "Connexion a " + server.name + " bientot disponible",
-                Toast.LENGTH_SHORT
-            ).show()
+            chosen = server
+            selectedText.text = "Serveur choisi : " + server.name
         }
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
 
+        btnConnect.setOnClickListener { onConnectClicked() }
         findViewById<Button>(R.id.btnAdmin).setOnClickListener { openWhatsApp(adminPhone) }
         findViewById<Button>(R.id.btnDev).setOnClickListener { openWhatsApp(devPhone) }
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
+        }
+
         db.collection("configs")
             .whereEqualTo("active", true)
             .addSnapshotListener { snapshot, error ->
@@ -83,6 +103,72 @@ class MainActivity : AppCompatActivity() {
                     announcement.visibility = View.VISIBLE
                 }
             }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter("com.chadrack.world.STATE")
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(stateReceiver, filter)
+        }
+        refreshButton()
+    }
+
+    override fun onStop() {
+        unregisterReceiver(stateReceiver)
+        super.onStop()
+    }
+
+    private fun refreshButton() {
+        btnConnect.text = if (ChadrackVpnService.isRunning) "Deconnecter" else "Connecter"
+    }
+
+    private fun onConnectClicked() {
+        if (ChadrackVpnService.isRunning) {
+            startService(
+                Intent(this, ChadrackVpnService::class.java)
+                    .setAction(ChadrackVpnService.ACTION_STOP)
+            )
+            return
+        }
+        if (chosen == null) {
+            Toast.makeText(this, "Choisis d'abord un serveur", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val prepare = VpnService.prepare(this)
+        if (prepare != null) {
+            startActivityForResult(prepare, 100)
+        } else {
+            launchVpn()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 100 && resultCode == Activity.RESULT_OK) {
+            launchVpn()
+        }
+    }
+
+    private fun launchVpn() {
+        val server = chosen ?: return
+        val json = LinkParser.toXrayJson(server.config)
+        if (json == null) {
+            Toast.makeText(this, "Configuration non reconnue", Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(this, ChadrackVpnService::class.java)
+            .setAction(ChadrackVpnService.ACTION_START)
+            .putExtra(ChadrackVpnService.EXTRA_CONFIG, json)
+            .putExtra(ChadrackVpnService.EXTRA_NAME, server.name)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
     }
 
     private fun openWhatsApp(phone: String) {
