@@ -6,5 +6,8 @@ data class Server(
     val country: String,
     val protocol: String,
     val config: String,
-    val order: Long
+    val order: Long,
+    val proxy: String = "",
+    val payload: String = "",
+    var ping: Long = 0L
 )
