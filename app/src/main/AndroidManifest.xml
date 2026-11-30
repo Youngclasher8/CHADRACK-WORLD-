@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="Chadrack World"
         android:allowBackup="false"
         android:supportsRtl="true"
