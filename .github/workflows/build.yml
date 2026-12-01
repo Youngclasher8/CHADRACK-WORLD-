@@ -24,7 +24,18 @@ jobs:
         run: |
           mkdir -p app/libs
           gh release download --repo 2dust/AndroidLibXrayLite --pattern "libv2ray.aar" --dir app/libs --clobber
+          gh release view --repo 2dust/AndroidLibXrayLite --json tagName --jq .tagName
           ls -lh app/libs
+
+      - name: Verifier la cle de signature
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -f keystore/chadrack.jks ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "APK signe avec la vraie cle Chadrack"
+          else
+            echo "ATTENTION : APK signe avec une cle de test"
+          fi
 
       - name: Installer Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -32,6 +43,8 @@ jobs:
           gradle-version: 8.9
 
       - name: Compiler l'APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
       - name: Publier l'APK
