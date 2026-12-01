@@ -12,14 +12,33 @@ android {
         applicationId = "com.chadrack.world"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
+    }
+
+    val keystoreFile = rootProject.file("keystore/chadrack.jks")
+    val keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+    val hasRealKey = keystoreFile.exists() && keystorePassword.isNotEmpty()
+
+    signingConfigs {
+        create("release") {
+            if (hasRealKey) {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = "chadrack"
+                keyPassword = keystorePassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasRealKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
     compileOptions {
