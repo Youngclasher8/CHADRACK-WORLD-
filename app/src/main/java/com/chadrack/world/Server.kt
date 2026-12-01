@@ -9,5 +9,7 @@ data class Server(
     val order: Long,
     val proxy: String = "",
     val payload: String = "",
+    val category: String = "",
+    val note: String = "",
     var ping: Long = 0L
 )
