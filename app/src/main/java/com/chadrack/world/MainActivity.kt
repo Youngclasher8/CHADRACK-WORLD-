@@ -1,5 +1,8 @@
 package com.chadrack.world
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -33,18 +36,23 @@ class MainActivity : AppCompatActivity() {
 
     private val db = FirebaseFirestore.getInstance()
     private val servers = mutableListOf<Server>()
-    private val pings = HashMap<String, Long>()
+    private val nl = 10.toChar().toString()
     private var chosen: Server? = null
     private var adminPhone = "243832468552"
     private var devPhone = "243907488295"
-    private var testing = false
-    private var connecting = false
     private var currentPage = 0
     private var lastRx = -1L
     private var lastTx = -1L
+    private var baseRx = -1L
+    private var baseTx = -1L
+    private var shownState = -1
+    private var lastLog = ""
     private var versionName = ""
+    private var pulse: ObjectAnimator? = null
+    private var gate: AlertDialog? = null
 
     private lateinit var prefs: SharedPreferences
+    private lateinit var picker: ServerPicker
     private lateinit var btnConnect: View
     private lateinit var powerIcon: ImageView
     private lateinit var connectStatus: TextView
@@ -54,6 +62,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var upText: TextView
     private lateinit var serverPill: TextView
     private lateinit var announcement: TextView
+    private lateinit var emptyHint: TextView
+    private lateinit var offlineBanner: TextView
     private lateinit var logText: TextView
     private lateinit var logScroll: ScrollView
     private lateinit var adminLabel: TextView
@@ -66,18 +76,29 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             updateTimer()
             updateSpeed()
-            logText.text = ChadrackVpnService.logText()
-            logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+            refreshUi()
+            checkError()
+            val text = ChadrackVpnService.logText()
+            if (text != lastLog) {
+                lastLog = text
+                logText.text = text
+                logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+            }
+            val offline = NetInfo.networkType(this@MainActivity) == "Aucun"
+            offlineBanner.visibility = if (offline) View.VISIBLE else View.GONE
             handler.postDelayed(this, 1000)
         }
     }
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            connecting = false
+            shownState = -1
             refreshUi()
-            val delay = if (ChadrackVpnService.isRunning) 2500L else 500L
-            handler.postDelayed({ refreshIp(false) }, delay)
+            when (ChadrackVpnService.state) {
+                ChadrackVpnService.STATE_CONNECTED -> handler.postDelayed({ refreshIp(false) }, 2500L)
+                ChadrackVpnService.STATE_OFF -> handler.postDelayed({ refreshIp(false) }, 600L)
+                else -> {}
+            }
         }
     }
 
@@ -89,6 +110,7 @@ class MainActivity : AppCompatActivity() {
         )
         super.onCreate(savedInstanceState)
         prefs = p
+        picker = ServerPicker(this, prefs)
         setContentView(R.layout.activity_main)
 
         btnConnect = findViewById(R.id.btnConnect)
@@ -100,6 +122,8 @@ class MainActivity : AppCompatActivity() {
         upText = findViewById(R.id.upText)
         serverPill = findViewById(R.id.serverPill)
         announcement = findViewById(R.id.announcement)
+        emptyHint = findViewById(R.id.emptyHint)
+        offlineBanner = findViewById(R.id.offlineBanner)
         logText = findViewById(R.id.logText)
         logScroll = findViewById(R.id.logScroll)
         adminLabel = findViewById(R.id.adminLabel)
@@ -138,8 +162,17 @@ class MainActivity : AppCompatActivity() {
             clipboard.setPrimaryClip(ClipData.newPlainText("journal", ChadrackVpnService.logText()))
             Toast.makeText(this, "Journal copie", Toast.LENGTH_SHORT).show()
         }
-        findViewById<Button>(R.id.btnAdmin).setOnClickListener { openWhatsApp(adminPhone) }
-        findViewById<Button>(R.id.btnDev).setOnClickListener { openWhatsApp(devPhone) }
+        findViewById<Button>(R.id.btnAdmin).setOnClickListener { openUrl("https://wa.me/" + adminPhone) }
+        findViewById<Button>(R.id.btnDev).setOnClickListener { openUrl("https://wa.me/" + devPhone) }
+        findViewById<Button>(R.id.btnReport).setOnClickListener { reportBug() }
+        findViewById<Button>(R.id.btnAbout).setOnClickListener { showAbout() }
+        findViewById<Button>(R.id.btnBattery).setOnClickListener {
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Reglage indisponible", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         val switchDark = findViewById<SwitchCompat>(R.id.switchDark)
         switchDark.isChecked = prefs.getBoolean("dark", true)
@@ -150,7 +183,11 @@ class MainActivity : AppCompatActivity() {
                 else AppCompatDelegate.MODE_NIGHT_NO
             )
         }
-        findViewById<Button>(R.id.btnAbout).setOnClickListener { showAbout() }
+        val switchAuto = findViewById<SwitchCompat>(R.id.switchAuto)
+        switchAuto.isChecked = prefs.getBoolean("autoReconnect", true)
+        switchAuto.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean("autoReconnect", checked).apply()
+        }
 
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
@@ -160,7 +197,8 @@ class MainActivity : AppCompatActivity() {
             .whereEqualTo("active", true)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    Toast.makeText(this, "Erreur de chargement : " + error.message, Toast.LENGTH_LONG).show()
+                    emptyHint.text = "Impossible de charger les serveurs"
+                    emptyHint.visibility = View.VISIBLE
                     return@addSnapshotListener
                 }
                 servers.clear()
@@ -175,13 +213,17 @@ class MainActivity : AppCompatActivity() {
                             order = doc.getLong("order") ?: doc.getDouble("order")?.toLong() ?: 999L,
                             proxy = doc.getString("proxy") ?: "",
                             payload = doc.getString("payload") ?: "",
-                            ping = pings[doc.id] ?: 0L
+                            category = doc.getString("category") ?: "",
+                            note = doc.getString("note") ?: "",
+                            ping = picker.pings[doc.id] ?: 0L
                         )
                     )
                 }
                 servers.sortBy { it.order }
                 val wantedId = chosen?.id ?: prefs.getString("chosenId", null)
                 chosen = servers.find { it.id == wantedId }
+                emptyHint.text = "Aucun serveur disponible pour le moment"
+                emptyHint.visibility = if (servers.isEmpty()) View.VISIBLE else View.GONE
                 updatePill()
             }
 
@@ -199,6 +241,12 @@ class MainActivity : AppCompatActivity() {
                     announcement.text = message
                     announcement.visibility = View.VISIBLE
                 }
+                applyGate(
+                    doc.getBoolean("maintenance") ?: false,
+                    doc.getString("maintenanceMessage") ?: "Maintenance en cours. Reviens dans quelques instants.",
+                    doc.getLong("minVersion") ?: doc.getDouble("minVersion")?.toLong() ?: 0L,
+                    doc.getString("updateUrl") ?: ""
+                )
             }
     }
 
@@ -215,6 +263,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             registerReceiver(stateReceiver, filter)
         }
+        shownState = -1
         refreshUi()
         refreshIp(false)
         handler.post(ticker)
@@ -226,6 +275,12 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        gate?.dismiss()
+        pulse?.cancel()
+        super.onDestroy()
+    }
+
     private fun showPage(index: Int) {
         currentPage = index
         pages.forEachIndexed { i, v ->
@@ -233,6 +288,40 @@ class MainActivity : AppCompatActivity() {
         }
         navItems.forEachIndexed { i, v ->
             v.setTextColor(getColor(if (i == index) R.color.accent else R.color.muted))
+        }
+    }
+
+    private fun applyGate(maintenance: Boolean, message: String, minVersion: Long, updateUrl: String) {
+        gate?.dismiss()
+        gate = null
+        if (isFinishing) return
+        if (minVersion > versionCode()) {
+            gate = AlertDialog.Builder(this)
+                .setTitle("Mise a jour requise")
+                .setMessage("Une nouvelle version de Chadrack World est necessaire pour continuer.")
+                .setCancelable(false)
+                .setPositiveButton("Mettre a jour") { _, _ ->
+                    if (updateUrl.isNotBlank()) openUrl(updateUrl)
+                    finishAffinity()
+                }
+                .show()
+        } else if (maintenance) {
+            gate = AlertDialog.Builder(this)
+                .setTitle("Maintenance")
+                .setMessage(message)
+                .setCancelable(false)
+                .setPositiveButton("Quitter") { _, _ -> finishAffinity() }
+                .show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun versionCode(): Long {
+        return try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        } catch (e: Exception) {
+            0L
         }
     }
 
@@ -265,27 +354,24 @@ class MainActivity : AppCompatActivity() {
         return String(first) + String(second)
     }
 
-    private fun pingSuffix(server: Server): String {
-        return when {
-            server.ping > 0L -> "  -  " + server.ping + " ms"
-            server.ping < 0L -> "  -  hors ligne"
-            else -> ""
-        }
-    }
-
     private fun updatePill() {
         val s = chosen
         serverPill.text = if (s == null) {
             "🌐  Choisir un serveur  ▾"
         } else {
-            flagFor(s.country) + "  " + s.name + pingSuffix(s) + "  ▾"
+            val pingText = if (s.ping > 0L) "  (" + s.ping + " ms)" else ""
+            flagFor(s.country) + "  " + s.name + pingText + "  ▾"
         }
     }
 
     private fun selectServer(server: Server) {
+        val previous = chosen
         chosen = server
         prefs.edit().putString("chosenId", server.id).apply()
         updatePill()
+        if (ChadrackVpnService.isActive && previous?.id != server.id) {
+            Toast.makeText(this, "Deconnecte puis reconnecte pour utiliser ce serveur", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showServerDialog() {
@@ -293,62 +379,32 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Aucun serveur disponible pour le moment", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = servers.map { flagFor(it.country) + "  " + it.name + pingSuffix(it) }.toTypedArray()
-        val checked = servers.indexOfFirst { it.id == chosen?.id }
-        AlertDialog.Builder(this)
-            .setTitle("Choix serveur")
-            .setSingleChoiceItems(labels, checked) { dialog, which ->
-                selectServer(servers[which])
-                dialog.dismiss()
-            }
-            .setNegativeButton("Annuler", null)
-            .show()
+        picker.show(servers, chosen?.id, { server -> selectServer(server) }, { updatePill() })
     }
 
     private fun runPingTest(selectBest: Boolean) {
-        if (testing) return
         if (servers.isEmpty()) {
             Toast.makeText(this, "Aucun serveur a tester", Toast.LENGTH_SHORT).show()
             return
         }
-        if (ChadrackVpnService.isRunning) {
+        if (ChadrackVpnService.isActive) {
             Toast.makeText(this, "Deconnecte le VPN pour mesurer la vraie vitesse", Toast.LENGTH_LONG).show()
             return
         }
-        testing = true
         Toast.makeText(this, "Test en cours...", Toast.LENGTH_SHORT).show()
-        val snapshot = servers.toList()
-        thread {
-            val results = snapshot.map { Pair(it.id, PingTester.measure(it)) }
-            runOnUiThread {
-                results.forEach { (id, ms) ->
-                    pings[id] = ms
-                    servers.find { it.id == id }?.ping = ms
+        picker.pingAll(servers) {
+            val online = servers.count { it.ping > 0L }
+            ChadrackVpnService.log("Test de ping : " + online + " en ligne sur " + servers.size)
+            Toast.makeText(this, online.toString() + " serveur(s) en ligne sur " + servers.size, Toast.LENGTH_LONG).show()
+            if (selectBest) {
+                val best = picker.best(servers)
+                if (best == null) {
+                    Toast.makeText(this, "Aucun serveur ne repond", Toast.LENGTH_LONG).show()
+                } else {
+                    selectServer(best)
                 }
-                val best = servers.filter { it.ping > 0L }.minByOrNull { it.ping }
-                servers.sortWith(
-                    compareBy<Server>(
-                        { if (it.ping > 0L) 0 else 1 },
-                        { if (it.ping > 0L) it.ping else Long.MAX_VALUE }
-                    )
-                )
-                testing = false
-                val online = servers.count { it.ping > 0L }
-                ChadrackVpnService.log("Test de ping : " + online + " en ligne sur " + servers.size)
-                Toast.makeText(
-                    this,
-                    online.toString() + " serveur(s) en ligne sur " + servers.size,
-                    Toast.LENGTH_LONG
-                ).show()
-                if (selectBest) {
-                    if (best == null) {
-                        Toast.makeText(this, "Aucun serveur ne repond", Toast.LENGTH_LONG).show()
-                    } else {
-                        selectServer(best)
-                    }
-                }
-                updatePill()
             }
+            updatePill()
         }
     }
 
@@ -389,12 +445,33 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(send, "Partager Chadrack World"))
     }
 
+    private fun reportBug() {
+        val tail = ChadrackVpnService.logText().split(nl).takeLast(15).joinToString(nl)
+        val message = "Probleme Chadrack World v" + versionName + nl +
+            "Android " + Build.VERSION.RELEASE + " - " + Build.MODEL + nl +
+            "Serveur : " + (chosen?.name ?: "-") + nl + nl +
+            "Journal :" + nl + tail
+        openUrl("https://wa.me/" + devPhone + "?text=" + Uri.encode(message))
+    }
+
     private fun showAbout() {
         AlertDialog.Builder(this)
             .setTitle("About us")
-            .setMessage("Chadrack World, version " + versionName + "\n\nUne application VPN simple et rapide.\n\nAdmin : +" + adminPhone + "\nDeveloppeur : +" + devPhone)
+            .setMessage(
+                "Chadrack World, version " + versionName + nl + nl +
+                    "Une application VPN simple et rapide." + nl + nl +
+                    "Admin : +" + adminPhone + nl + "Developpeur : +" + devPhone
+            )
             .setPositiveButton("OK", null)
             .show()
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Impossible d'ouvrir le lien", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun updateTimer() {
@@ -406,90 +483,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun formatBytes(bytes: Long): String {
+        val v = maxOf(0L, bytes).toDouble()
+        return when {
+            v >= 1073741824.0 -> String.format("%.2f Go", v / 1073741824.0)
+            v >= 1048576.0 -> String.format("%.1f Mo", v / 1048576.0)
+            else -> String.format("%.0f Ko", v / 1024.0)
+        }
+    }
+
     private fun updateSpeed() {
         val uid = android.os.Process.myUid()
         val rx = TrafficStats.getUidRxBytes(uid)
-        val tx = TrafficStats.getUidTxBytes(uid)
-        if (ChadrackVpnService.isRunning && lastRx >= 0L && lastTx >= 0L && rx >= 0L && tx >= 0L) {
-            downText.text = NetInfo.formatSpeed(maxOf(0L, rx - lastRx))
-            upText.text = NetInfo.formatSpeed(maxOf(0L, tx - lastTx))
-        } else {
-            downText.text = "-"
-            upText.text = "-"
-        }
-        lastRx = rx
-        lastTx = tx
-    }
-
-    private fun refreshUi() {
-        val on = ChadrackVpnService.isRunning
-        btnConnect.setBackgroundResource(if (on) R.drawable.bg_connect_on else R.drawable.bg_connect)
-        powerIcon.setColorFilter(getColor(if (on) R.color.ok else R.color.accent))
-        connectStatus.text = when {
-            on -> "Connecte"
-            connecting -> "Connexion..."
-            else -> "Deconnecte"
-        }
-        connectStatus.setTextColor(getColor(if (on) R.color.ok else R.color.muted))
-    }
-
-    private fun onConnectClicked() {
-        if (ChadrackVpnService.isRunning) {
-            startService(
-                Intent(this, ChadrackVpnService::class.java)
-                    .setAction(ChadrackVpnService.ACTION_STOP)
-            )
-            return
-        }
-        if (chosen == null) {
-            showServerDialog()
-            return
-        }
-        val prepare = VpnService.prepare(this)
-        if (prepare != null) {
-            startActivityForResult(prepare, 100)
-        } else {
-            launchVpn()
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 100 && resultCode == Activity.RESULT_OK) {
-            launchVpn()
-        }
-    }
-
-    private fun launchVpn() {
-        val server = chosen ?: return
-        val json = LinkParser.toXrayJson(server.config, server.proxy, server.payload)
-        if (json == null) {
-            ChadrackVpnService.log("Configuration non reconnue pour " + server.name)
-            Toast.makeText(this, "Configuration non reconnue", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (server.proxy.isNotBlank()) {
-            ChadrackVpnService.log("Mode proxy : " + server.proxy + " avec payload")
-        }
-        connecting = true
-        refreshUi()
-        val intent = Intent(this, ChadrackVpnService::class.java)
-            .setAction(ChadrackVpnService.ACTION_START)
-            .putExtra(ChadrackVpnService.EXTRA_CONFIG, json)
-            .putExtra(ChadrackVpnService.EXTRA_NAME, server.name)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
-    }
-
-    private fun openWhatsApp(phone: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + phone)))
-        } catch (e: Exception) {
-            Toast.makeText(this, "WhatsApp introuvable", Toast.LENGTH_SHORT).show()
-        }
-    }
-}
+        val tx = TrafficSt
