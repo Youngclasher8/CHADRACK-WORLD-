@@ -505,4 +505,99 @@ class MainActivity : AppCompatActivity() {
         downText.text = formatBytes(rx)
                 upText.text = formatBytes(tx)
     }
+    private fun onConnectClicked() {
+    if (ChadrackVpnService.isActive) {
+        val intent = Intent(this, ChadrackVpnService::class.java)
+        intent.action = ChadrackVpnService.ACTION_STOP
+        startService(intent)
+        return
+    }
+
+    val server = chosen
+    if (server == null) {
+        Toast.makeText(this, "Choisis d'abord un serveur", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    val prepareIntent = VpnService.prepare(this)
+    if (prepareIntent != null) {
+        startActivityForResult(prepareIntent, 100)
+        return
+    }
+    startVpn(server)
+}
+
+private fun startVpn(server: Server) {
+    val intent = Intent(this, ChadrackVpnService::class.java).apply {
+        action = ChadrackVpnService.ACTION_START
+        putExtra(ChadrackVpnService.EXTRA_CONFIG, server.config)
+        putExtra(ChadrackVpnService.EXTRA_NAME, server.name)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        startForegroundService(intent)
+    } else {
+        startService(intent)
+    }
+}
+
+private fun refreshUi() {
+    val state = ChadrackVpnService.state
+    if (shownState == state) return
+    shownState = state
+    
+    when (state) {
+        ChadrackVpnService.STATE_OFF -> {
+            connectStatus.text = "Deconnecte"
+            connectStatus.setTextColor(getColor(R.color.muted))
+            powerIcon.setColorFilter(getColor(R.color.muted))
+            stopPulse()
+        }
+        ChadrackVpnService.STATE_CONNECTING -> {
+            connectStatus.text = "Connexion..."
+            connectStatus.setTextColor(getColor(R.color.warn))
+            powerIcon.setColorFilter(getColor(R.color.warn))
+            startPulse()
+        }
+        ChadrackVpnService.STATE_CONNECTED -> {
+            connectStatus.text = "Connecte"
+            connectStatus.setTextColor(getColor(R.color.ok))
+            powerIcon.setColorFilter(getColor(R.color.ok))
+            stopPulse()
+        }
+        ChadrackVpnService.STATE_RECONNECTING -> {
+            connectStatus.text = "Reconnexion..."
+            connectStatus.setTextColor(getColor(R.color.warn))
+            powerIcon.setColorFilter(getColor(R.color.warn))
+            startPulse()
+        }
+    }
+}
+
+private fun checkError() {
+    val error = ChadrackVpnService.lastError
+    if (error.isNotEmpty() && shownState == ChadrackVpnService.STATE_OFF) {
+        Toast.makeText(this, error, Toast.LENGTH_SHORT).show()
+        ChadrackVpnService.lastError = ""
+    }
+}
+
+private fun startPulse() {
+    if (pulse != null) return
+    pulse = ObjectAnimator.ofPropertyValuesHolder(
+        btnConnect,
+        PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.08f, 1f),
+        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.08f, 1f)
+    ).apply {
+        duration = 1000
+        repeatCount = ValueAnimator.INFINITE
+        start()
+    }
+}
+
+private fun stopPulse() {
+    pulse?.cancel()
+    pulse = null
+    btnConnect.scaleX = 1f
+    btnConnect.scaleY = 1f
+}
 }
