@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -81,6 +82,11 @@ class ChadrackVpnService : VpnService() {
     private var networkChanged = false
     private var lostNetwork = false
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastUsageRx = -1L
+    private var lastUsageTx = -1L
+    private var pendingRx = 0L
+    private var pendingTx = 0L
+    private var usageTicks = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -108,6 +114,7 @@ class ChadrackVpnService : VpnService() {
 
     override fun onDestroy() {
         session++
+        flushUsage()
         stopEngine()
         try {
             tun?.close()
@@ -142,6 +149,7 @@ class ChadrackVpnService : VpnService() {
                 attempt = 0
                 setState(STATE_CONNECTED)
                 monitor(token)
+                flushUsage()
                 if (token != session) {
                     stopEngine()
                     return
@@ -192,7 +200,7 @@ class ChadrackVpnService : VpnService() {
                 log("Tunnel cree")
             }
 
-            val config = withTunInbound(configJson)
+            val config = prepareConfig(configJson)
             Libv2ray.initCoreEnv(filesDir.absolutePath, "")
             try {
                 log("Moteur : " + Libv2ray.checkVersionX())
@@ -226,6 +234,8 @@ class ChadrackVpnService : VpnService() {
                 if (ms > 0L) {
                     lastLatency = ms
                     log("Connexion verifiee : " + ms + " ms")
+                    lastUsageRx = -1L
+                    lastUsageTx = -1L
                     return true
                 }
                 Thread.sleep(1000)
@@ -240,20 +250,41 @@ class ChadrackVpnService : VpnService() {
         }
     }
 
-    private fun withTunInbound(json: String): String {
+    private fun prepareConfig(json: String): String {
+        val share = getSharedPreferences("chadrack", Context.MODE_PRIVATE)
+            .getBoolean("shareProxy", false)
         val cfg = JSONObject(json)
         val inbounds = cfg.optJSONArray("inbounds") ?: JSONArray()
-        val tunIn = JSONObject()
-            .put("tag", "tun-in")
-            .put("port", 0)
-            .put("protocol", "tun")
-            .put("settings", JSONObject().put("name", "xray0"))
-            .put(
-                "sniffing",
-                JSONObject().put("enabled", true)
-                    .put("destOverride", JSONArray().put("http").put("tls"))
+        for (i in 0 until inbounds.length()) {
+            val inbound = inbounds.optJSONObject(i) ?: continue
+            if (inbound.optString("protocol") == "socks") {
+                inbound.put("tag", "socks-in")
+                inbound.put("listen", if (share) "0.0.0.0" else "127.0.0.1")
+            }
+        }
+        if (share) {
+            inbounds.put(
+                JSONObject()
+                    .put("tag", "http-in")
+                    .put("port", 10809)
+                    .put("listen", "0.0.0.0")
+                    .put("protocol", "http")
+                    .put("settings", JSONObject())
             )
-        inbounds.put(tunIn)
+            log("Partage Hotspot actif (HTTP 10809, SOCKS5 10808)")
+        }
+        inbounds.put(
+            JSONObject()
+                .put("tag", "tun-device")
+                .put("port", 0)
+                .put("protocol", "tun")
+                .put("settings", JSONObject().put("name", "xray0"))
+                .put(
+                    "sniffing",
+                    JSONObject().put("enabled", true)
+                        .put("destOverride", JSONArray().put("http").put("tls"))
+                )
+        )
         cfg.put("inbounds", inbounds)
         return cfg.toString()
     }
@@ -272,6 +303,7 @@ class ChadrackVpnService : VpnService() {
             var waited = 0
             while (waited < 15 && token == session && !networkChanged) {
                 if (!pause(token, 1000L)) return
+                trackUsage()
                 waited++
             }
             if (token != session) return
@@ -290,6 +322,34 @@ class ChadrackVpnService : VpnService() {
                 if (fails >= 2) return
             }
         }
+    }
+
+    @Synchronized
+    private fun trackUsage() {
+        val uid = android.os.Process.myUid()
+        val rx = TrafficStats.getUidRxBytes(uid)
+        val tx = TrafficStats.getUidTxBytes(uid)
+        if (rx < 0L || tx < 0L) return
+        if (lastUsageRx >= 0L) {
+            pendingRx += maxOf(0L, rx - lastUsageRx)
+            pendingTx += maxOf(0L, tx - lastUsageTx)
+        }
+        lastUsageRx = rx
+        lastUsageTx = tx
+        usageTicks++
+        if (usageTicks % 10 == 0) flushUsage()
+    }
+
+    @Synchronized
+    private fun flushUsage() {
+        if (pendingRx > 0L || pendingTx > 0L) {
+            UsageStore.add(
+                getSharedPreferences("chadrack", Context.MODE_PRIVATE),
+                pendingRx, pendingTx
+            )
+        }
+        pendingRx = 0L
+        pendingTx = 0L
     }
 
     private fun pause(token: Int, ms: Long): Boolean {
@@ -318,6 +378,7 @@ class ChadrackVpnService : VpnService() {
 
     private fun shutdown() {
         session++
+        flushUsage()
         stopEngine()
         try {
             tun?.close()
