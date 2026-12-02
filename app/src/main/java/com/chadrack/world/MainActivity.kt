@@ -33,7 +33,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
-
     private val db = FirebaseFirestore.getInstance()
     private val servers = mutableListOf<Server>()
     private val nl = 10.toChar().toString()
@@ -50,7 +49,6 @@ class MainActivity : AppCompatActivity() {
     private var versionName = ""
     private var pulse: ObjectAnimator? = null
     private var gate: AlertDialog? = null
-
     private lateinit var prefs: SharedPreferences
     private lateinit var picker: ServerPicker
     private lateinit var btnConnect: View
@@ -72,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navItems: List<TextView>
 
     private val handler = Handler(Looper.getMainLooper())
+
     private val ticker = object : Runnable {
         override fun run() {
             updateTimer()
@@ -129,18 +128,19 @@ class MainActivity : AppCompatActivity() {
         adminLabel = findViewById(R.id.adminLabel)
         devLabel = findViewById(R.id.devLabel)
 
-        pages = listOf<View>(
+        pages = listOf(
             findViewById(R.id.pageMain),
             findViewById(R.id.pageLog),
             findViewById(R.id.pageContacts),
             findViewById(R.id.pageSettings)
         )
-        navItems = listOf<TextView>(
+        navItems = listOf(
             findViewById(R.id.navMain),
             findViewById(R.id.navLog),
             findViewById(R.id.navContacts),
             findViewById(R.id.navSettings)
         )
+
         navItems.forEachIndexed { index, item ->
             item.setOnClickListener { showPage(index) }
         }
@@ -151,7 +151,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             ""
         }
-        findViewById<TextView>(R.id.appVersion).text = "version " + versionName
+        findViewById<TextView>(R.id.appVersion).text = "version $versionName"
 
         btnConnect.setOnClickListener { onConnectClicked() }
         serverPill.setOnClickListener { showServerDialog() }
@@ -162,8 +162,9 @@ class MainActivity : AppCompatActivity() {
             clipboard.setPrimaryClip(ClipData.newPlainText("journal", ChadrackVpnService.logText()))
             Toast.makeText(this, "Journal copie", Toast.LENGTH_SHORT).show()
         }
-        findViewById<Button>(R.id.btnAdmin).setOnClickListener { openUrl("https://wa.me/" + adminPhone) }
-        findViewById<Button>(R.id.btnDev).setOnClickListener { openUrl("https://wa.me/" + devPhone) }
+
+        findViewById<Button>(R.id.btnAdmin).setOnClickListener { openUrl("https://wa.me/$adminPhone") }
+        findViewById<Button>(R.id.btnDev).setOnClickListener { openUrl("https://wa.me/$devPhone") }
         findViewById<Button>(R.id.btnReport).setOnClickListener { reportBug() }
         findViewById<Button>(R.id.btnAbout).setOnClickListener { showAbout() }
         findViewById<Button>(R.id.btnBattery).setOnClickListener {
@@ -179,10 +180,10 @@ class MainActivity : AppCompatActivity() {
         switchDark.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean("dark", checked).apply()
             AppCompatDelegate.setDefaultNightMode(
-                if (checked) AppCompatDelegate.MODE_NIGHT_YES
-                else AppCompatDelegate.MODE_NIGHT_NO
+                if (checked) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
             )
         }
+
         val switchAuto = findViewById<SwitchCompat>(R.id.switchAuto)
         switchAuto.isChecked = prefs.getBoolean("autoReconnect", true)
         switchAuto.setOnCheckedChangeListener { _, checked ->
@@ -232,8 +233,8 @@ class MainActivity : AppCompatActivity() {
                 if (doc == null || !doc.exists()) return@addSnapshotListener
                 adminPhone = doc.getString("adminPhone") ?: adminPhone
                 devPhone = doc.getString("devPhone") ?: devPhone
-                adminLabel.text = (doc.getString("adminName") ?: "Chadrack") + " (Admin)  +" + adminPhone
-                devLabel.text = (doc.getString("devName") ?: "Salomon") + " (Developpeur)  +" + devPhone
+                adminLabel.text = (doc.getString("adminName") ?: "Chadrack") + " (Admin) +$adminPhone"
+                devLabel.text = (doc.getString("devName") ?: "Salomon") + " (Developpeur) +$devPhone"
                 val message = doc.getString("announcement") ?: ""
                 if (message.isBlank()) {
                     announcement.visibility = View.GONE
@@ -348,7 +349,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun flagFor(code: String): String {
         val c = code.trim().uppercase()
-        if (c.length != 2 || !c.all { it in 'A'..'Z' }) return "🌐"
+        if (c.length != 2 || !c.all { it in 'A'..'Z' }) return ""
         val first = Character.toChars(0x1F1E6 + (c[0] - 'A'))
         val second = Character.toChars(0x1F1E6 + (c[1] - 'A'))
         return String(first) + String(second)
@@ -357,10 +358,10 @@ class MainActivity : AppCompatActivity() {
     private fun updatePill() {
         val s = chosen
         serverPill.text = if (s == null) {
-            "🌐  Choisir un serveur  ▾"
+            " Choisir un serveur ▾"
         } else {
-            val pingText = if (s.ping > 0L) "  (" + s.ping + " ms)" else ""
-            flagFor(s.country) + "  " + s.name + pingText + "  ▾"
+            val pingText = if (s.ping > 0L) " (${s.ping} ms)" else ""
+            "${flagFor(s.country)} ${s.name}$pingText ▾"
         }
     }
 
@@ -379,7 +380,10 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Aucun serveur disponible pour le moment", Toast.LENGTH_SHORT).show()
             return
         }
-        picker.show(servers, chosen?.id, { server -> selectServer(server) }, { updatePill() })
+        picker.show(servers, chosen?.id,
+            onPick = { server -> selectServer(server) },
+            onPingDone = { updatePill() }
+        )
     }
 
     private fun runPingTest(selectBest: Boolean) {
@@ -394,8 +398,8 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Test en cours...", Toast.LENGTH_SHORT).show()
         picker.pingAll(servers) {
             val online = servers.count { it.ping > 0L }
-            ChadrackVpnService.log("Test de ping : " + online + " en ligne sur " + servers.size)
-            Toast.makeText(this, online.toString() + " serveur(s) en ligne sur " + servers.size, Toast.LENGTH_LONG).show()
+            ChadrackVpnService.log("Test de ping : $online en ligne sur ${servers.size}")
+            Toast.makeText(this, "$online serveur(s) en ligne sur ${servers.size}", Toast.LENGTH_LONG).show()
             if (selectBest) {
                 val best = picker.best(servers)
                 if (best == null) {
@@ -415,7 +419,7 @@ class MainActivity : AppCompatActivity() {
             val ms = PingTester.httpPing(viaVpn)
             runOnUiThread {
                 val mode = if (viaVpn) " (via VPN)" else " (sans VPN)"
-                val text = if (ms > 0L) "HTTP ping : " + ms + " ms" + mode else "HTTP ping : pas de reponse" + mode
+                val text = if (ms > 0L) "HTTP ping : $ms ms$mode" else "HTTP ping : pas de reponse$mode"
                 ChadrackVpnService.log(text)
                 Toast.makeText(this, text, Toast.LENGTH_LONG).show()
             }
@@ -425,20 +429,20 @@ class MainActivity : AppCompatActivity() {
     private fun refreshIp(showToast: Boolean) {
         val viaVpn = ChadrackVpnService.isRunning
         val net = NetInfo.networkType(this)
-        netInfo.text = "Reseau : " + net + "  |  IP : ..."
+        netInfo.text = "Reseau : $net | IP : ..."
         thread {
             val ip = NetInfo.publicIp(viaVpn)
             runOnUiThread {
-                netInfo.text = "Reseau : " + net + "  |  IP : " + ip
+                netInfo.text = "Reseau : $net | IP : $ip"
                 if (showToast) {
-                    Toast.makeText(this, "IP : " + ip, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "IP : $ip", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
     private fun shareApp() {
-        val text = "Chadrack World : application VPN. Contacte l'administrateur sur WhatsApp : https://wa.me/" + adminPhone
+        val text = "Chadrack World : application VPN. Contacte l'administrateur sur WhatsApp : https://wa.me/$adminPhone"
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, text)
@@ -447,20 +451,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun reportBug() {
         val tail = ChadrackVpnService.logText().split(nl).takeLast(15).joinToString(nl)
-        val message = "Probleme Chadrack World v" + versionName + nl +
-            "Android " + Build.VERSION.RELEASE + " - " + Build.MODEL + nl +
-            "Serveur : " + (chosen?.name ?: "-") + nl + nl +
-            "Journal :" + nl + tail
-        openUrl("https://wa.me/" + devPhone + "?text=" + Uri.encode(message))
+        val message = "Probleme Chadrack World v$versionName$nl" +
+                "Android ${Build.VERSION.RELEASE} - ${Build.MODEL}$nl" +
+                "Serveur : ${chosen?.name ?: "-"}$nl$nl" +
+                "Journal :$nl$tail"
+        openUrl("https://wa.me/$devPhone?text=${Uri.encode(message)}")
     }
 
     private fun showAbout() {
         AlertDialog.Builder(this)
             .setTitle("About us")
             .setMessage(
-                "Chadrack World, version " + versionName + nl + nl +
-                    "Une application VPN simple et rapide." + nl + nl +
-                    "Admin : +" + adminPhone + nl + "Developpeur : +" + devPhone
+                "Chadrack World, version $versionName$nl$nl" +
+                        "Une application VPN simple et rapide.$nl$nl" +
+                        "Admin : +$adminPhone$nl" +
+                        "Developpeur : +$devPhone"
             )
             .setPositiveButton("OK", null)
             .show()
@@ -495,13 +500,9 @@ class MainActivity : AppCompatActivity() {
     private fun updateSpeed() {
         val uid = android.os.Process.myUid()
         val rx = TrafficStats.getUidRxBytes(uid)
-        val tx = TrafficSt
-    private fun updateSpeed() {
-        val uid = android.os.Process.myUid()
-        val rx = TrafficStats.getUidRxBytes(uid)
         val tx = TrafficStats.getUidTxBytes(uid)
 
         downText.text = formatBytes(rx)
-        upText.text = formatBytes(tx)
+                upText.text = formatBytes(tx)
     }
-    }
+}
