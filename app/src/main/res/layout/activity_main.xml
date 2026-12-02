@@ -453,7 +453,7 @@
                 android:padding="10dp"
                 android:text="📞&#10;Contacts"
                 android:textColor="@color/muted"
-             android:textSize="12sp" />
+                             android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/navSettings"
