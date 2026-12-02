@@ -496,3 +496,12 @@ class MainActivity : AppCompatActivity() {
         val uid = android.os.Process.myUid()
         val rx = TrafficStats.getUidRxBytes(uid)
         val tx = TrafficSt
+    private fun updateSpeed() {
+        val uid = android.os.Process.myUid()
+        val rx = TrafficStats.getUidRxBytes(uid)
+        val tx = TrafficStats.getUidTxBytes(uid)
+
+        downText.text = formatBytes(rx)
+        upText.text = formatBytes(tx)
+    }
+    }
